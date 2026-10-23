@@ -213,7 +213,6 @@ struct GeneralSettings: View {
                 shortcut("⌘R", "Reload")
                 shortcut("⌘O", "Open the YouTube link on the clipboard")
                 shortcut("⌘⇧B", "Toggle SponsorBlock")
-                shortcut("⌘⇧A", "Toggle ad blocking")
             }
 
             Section("Settings file") {

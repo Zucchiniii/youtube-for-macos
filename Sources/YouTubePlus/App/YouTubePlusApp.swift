@@ -106,8 +106,9 @@ struct YouTubePlusApp: App {
         CommandMenu("SponsorBlock") {
             Toggle("Enable SponsorBlock", isOn: $settings.s.sponsorBlockEnabled)
                 .keyboardShortcut("b", modifiers: [.command, .shift])
+            // Deliberately no shortcut. ⌘⇧A is Search Tabs in Chromium browsers,
+            // and pressing it here out of habit silently switched ad blocking off.
             Toggle("Block Ads", isOn: $settings.s.blockAds)
-                .keyboardShortcut("a", modifiers: [.command, .shift])
             Divider()
             Text(segmentSummary)
             Text("Saved \(Format.duration(settings.s.totalSecondsSkipped)) across \(settings.s.totalSegmentsSkipped) segments")

@@ -126,7 +126,6 @@ The page keeps YouTube's own shortcuts, so `space`, `k`, `j`/`l`, the arrow keys
 | `⌘R` | Reload |
 | `⌘O` | Open the YouTube link on the clipboard |
 | `⌘⇧B` | Toggle SponsorBlock |
-| `⌘⇧A` | Toggle ad blocking |
 
 ## How it works
 
