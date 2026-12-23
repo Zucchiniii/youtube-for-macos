@@ -32,6 +32,15 @@ struct YouTubeView: NSViewRepresentable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         // Lets YouTube's own full-screen button work.
         configuration.preferences.isElementFullscreenEnabled = true
+        // Picture in Picture is off by default in a macOS WKWebView: the page
+        // sees the API, but every request fails with NotSupportedError. Safari
+        // turns it on with this WebKit preference, which is not public on macOS.
+        // KVC reaches its `_setAllowsPictureInPictureMediaPlayback:` setter, and
+        // the check keeps a WebKit that drops it from taking the app down.
+        if configuration.preferences.responds(
+            to: Selector(("_setAllowsPictureInPictureMediaPlayback:"))) {
+            configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
+        }
         // Persistent, so signing in to YouTube sticks across launches.
         configuration.websiteDataStore = .default()
 
@@ -104,6 +113,8 @@ struct YouTubeView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             browser.updateNavigationState(webView)
+            // A full page load takes the video, and its floating window, with it.
+            browser.isPictureInPicture = false
         }
 
         /// Keeps browsing inside Google's own sites; anything else opens in the
@@ -181,6 +192,9 @@ struct YouTubeView: NSViewRepresentable {
 
             case "focus":
                 browser.isEditingText = body["editing"] as? Bool ?? false
+
+            case "pip":
+                browser.isPictureInPicture = body["active"] as? Bool ?? false
 
             case "vote":
                 guard let uuid = body["uuid"] as? String else { break }

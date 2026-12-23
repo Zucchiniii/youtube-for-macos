@@ -211,6 +211,7 @@ struct GeneralSettings: View {
                 shortcut("⌘1–⌘4", "Home, Subscriptions, History, Watch Later")
                 shortcut("⌘← ⌘→", "Back and forward")
                 shortcut("⌘R", "Reload")
+                shortcut("⌥⌘P", "Pop the player out into a floating window")
                 shortcut("⌘O", "Open the YouTube link on the clipboard")
                 shortcut("⌘⇧B", "Toggle SponsorBlock")
             }

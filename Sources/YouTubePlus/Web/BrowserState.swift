@@ -17,6 +17,8 @@ final class BrowserState: ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var isPlayerFullscreen = false
+    /// Whether the video is in the floating Picture-in-Picture window.
+    @Published var isPictureInPicture = false
 
     private weak var webView: WKWebView?
     var onOptionsChanged: (() -> Void)?
@@ -24,10 +26,12 @@ final class BrowserState: ObservableObject {
     let homeURL = URL(string: "https://www.youtube.com/")!
 
     private var fullscreenObservers: [NSObjectProtocol] = []
+    private var focusObservers: [NSObjectProtocol] = []
     private var keyMonitor: Any?
 
     init() {
         observeWindowFullscreen()
+        observeAppFocus()
         installNavigationShortcuts()
     }
 
@@ -82,13 +86,37 @@ final class BrowserState: ObservableObject {
     func goBack() { webView?.goBack() }
     func goForward() { webView?.goForward() }
     func reload() { webView?.reload() }
-    func goHome() { open(homeURL) }
+    func goHome() { route(homeURL, browseId: "FEwhat_to_watch") }
 
     func open(_ url: URL) { webView?.load(URLRequest(url: url)) }
 
-    func openSubscriptions() { open(URL(string: "https://www.youtube.com/feed/subscriptions")!) }
-    func openHistory() { open(URL(string: "https://www.youtube.com/feed/history")!) }
-    func openWatchLater() { open(URL(string: "https://www.youtube.com/playlist?list=WL")!) }
+    func openSubscriptions() {
+        route(URL(string: "https://www.youtube.com/feed/subscriptions")!, browseId: "FEsubscriptions")
+    }
+    func openHistory() {
+        route(URL(string: "https://www.youtube.com/feed/history")!, browseId: "FEhistory")
+    }
+    func openWatchLater() {
+        route(URL(string: "https://www.youtube.com/playlist?list=WL")!, browseId: "VLWL")
+    }
+
+    /// Navigates inside the page, the way YouTube's own sidebar does, rather
+    /// than loading a new one — a page load would take a playing video with it
+    /// instead of letting it carry on in the miniplayer. Falls back to a load
+    /// when YouTube's router is not on the page, such as on a sign-in screen.
+    /// The browse ids are fixed strings, so quoting them is safe.
+    private func route(_ url: URL, browseId: String) {
+        guard let webView, webView.url?.host?.hasSuffix("youtube.com") == true else {
+            open(url)
+            return
+        }
+        let path = url.path.isEmpty ? "/" : url.path
+        let relative = path + (url.query.map { "?" + $0 } ?? "")
+        let js = "window.__ytplus ? __ytplus.navigate('\(relative)', '\(browseId)') : false"
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            if (result as? Bool) != true { self?.open(url) }
+        }
+    }
     func openTrending() { open(URL(string: "https://www.youtube.com/feed/trending")!) }
 
     /// Opens whatever YouTube link is on the clipboard.
@@ -125,6 +153,10 @@ final class BrowserState: ObservableObject {
 
     func togglePlayPause() { evaluate("window.__ytplus && __ytplus.togglePlay()") }
 
+    func togglePictureInPicture() {
+        evaluate("window.__ytplus && __ytplus.togglePictureInPicture()")
+    }
+
     func seek(by delta: TimeInterval) {
         evaluate("window.__ytplus && __ytplus.seek(\(max(0, currentTime + delta)))")
     }
@@ -151,6 +183,43 @@ final class BrowserState: ObservableObject {
                 Task { @MainActor in self?.isPlayerFullscreen = false }
             },
         ]
+    }
+
+    // MARK: - Leaving the app
+
+    /// A playing video pops out into the floating window when the app is left —
+    /// switched away from, hidden or minimised — and comes back when the app
+    /// does. The page only undoes a pop-out it started this way, so one made
+    /// with the button or ⌥⌘P stays until it is brought back.
+    private func observeAppFocus() {
+        let center = NotificationCenter.default
+        let away: @Sendable (Notification) -> Void = { [weak self] note in
+            Task { @MainActor in
+                guard let self else { return }
+                if let window = note.object as? NSWindow, window !== self.webView?.window { return }
+                self.evaluate("window.__ytplus && __ytplus.popOutForAway()")
+            }
+        }
+        let back: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in self?.returnFromAway() }
+        }
+        focusObservers = [
+            center.addObserver(forName: NSApplication.didResignActiveNotification,
+                               object: nil, queue: .main, using: away),
+            center.addObserver(forName: NSWindow.didMiniaturizeNotification,
+                               object: nil, queue: .main, using: away),
+            center.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                               object: nil, queue: .main, using: back),
+            center.addObserver(forName: NSWindow.didDeminiaturizeNotification,
+                               object: nil, queue: .main, using: back),
+        ]
+    }
+
+    private func returnFromAway() {
+        // Coming back to the app while its window is still minimised leaves the
+        // video nowhere to return to, so it waits for the window.
+        guard NSApp.isActive, let window = webView?.window, !window.isMiniaturized else { return }
+        evaluate("window.__ytplus && __ytplus.returnFromAway()")
     }
 
     /// Accepts a watch URL, a youtu.be link, a /shorts/ link or a bare id.

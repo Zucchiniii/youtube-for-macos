@@ -83,6 +83,11 @@ struct YouTubePlusApp: App {
             Button("Reload") { browser.reload() }
                 .keyboardShortcut("r", modifiers: [.command])
             Divider()
+            Button(browser.isPictureInPicture ? "Return Player to Window" : "Pop Out Player") {
+                browser.togglePictureInPicture()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(browser.currentVideoID == nil && !browser.isPictureInPicture)
             Toggle("Always on Top", isOn: $settings.s.alwaysOnTop)
         }
 

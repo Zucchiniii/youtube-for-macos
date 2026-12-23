@@ -230,7 +230,9 @@ enum PageScript {
         '.ytplus-row .ytplus-time{opacity:.7;font-variant-numeric:tabular-nums;}',
         '.ytplus-row .ytplus-action{margin-left:auto;opacity:.55;font-size:12px;}',
         '.ytplus-row a{color:var(--yt-spec-call-to-action,#3ea6ff);cursor:pointer;font-size:12px;}',
-        '.ytplus-empty{opacity:.6;font-size:12px;padding-top:6px;}'
+        '.ytplus-empty{opacity:.6;font-size:12px;padding-top:6px;}',
+        '#movie_player .ytp-pip-button{display:none!important;}',
+        'html.ytplus-pip ytd-miniplayer{visibility:hidden!important;}'
       ].join('');
       (document.head || document.documentElement).appendChild(style);
 
@@ -523,6 +525,15 @@ enum PageScript {
         if (!v || v === wiredVideo) { return; }
         wiredVideo = v;
         v.addEventListener('timeupdate', onTimeUpdate);
+        v.addEventListener('enterpictureinpicture', function () {
+          document.documentElement.classList.add('ytplus-pip');
+          post({ type: 'pip', active: true });
+        });
+        v.addEventListener('leavepictureinpicture', function () {
+          document.documentElement.classList.remove('ytplus-pip');
+          poppedOutForAway = false;
+          post({ type: 'pip', active: false });
+        });
         v.addEventListener('loadedmetadata', function () {
           var bar = document.querySelector('.ytp-progress-bar');
           if (bar) { bar.removeAttribute('data-ytplus'); }
@@ -821,6 +832,141 @@ enum PageScript {
         }
       }
 
+      // ---- Picture in Picture ----------------------------------------------
+      //
+      // macOS's floating video window, which stays above other apps. YouTube
+      // ships a button for it but keeps it hidden, so the bar gets one of ours
+      // beside theater mode, and View › Pop Out Player drives the same toggle.
+      // The app also pops a playing video out by itself when it is left, and
+      // takes it back on return — but only a pop-out it started that way, so
+      // one the user asked for stays put.
+      var poppedOutForAway = false;
+
+      function popOutForAway() {
+        var v = media();
+        if (!v || v.paused || document.pictureInPictureElement || !document.pictureInPictureEnabled) { return; }
+        v.disablePictureInPicture = false;
+        v.requestPictureInPicture().then(function () { poppedOutForAway = true; }, function () {});
+      }
+
+      function returnFromAway() {
+        if (!poppedOutForAway) { return; }
+        poppedOutForAway = false;
+        if (document.pictureInPictureElement) { document.exitPictureInPicture().catch(function () {}); }
+      }
+
+      function togglePictureInPicture() {
+        if (document.pictureInPictureElement) {
+          document.exitPictureInPicture().catch(function () {});
+          return;
+        }
+        var v = media();
+        if (!v || !document.pictureInPictureEnabled) { return; }
+        v.disablePictureInPicture = false;
+        v.requestPictureInPicture().catch(function () {});
+      }
+
+      var POP_OUT_ICON = 'M3 4h18a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V6a2 2 0 0 1 ' +
+                         '2-2Zm0 2v12h18V6H3Zm10 6h6v4h-6z';
+      var popOutButton = null;
+
+      // Built from elements rather than markup, because of Trusted Types. The
+      // icon takes its rendered size from the button beside it.
+      function buildPopOutButton(neighbour) {
+        var ns = 'http://www.w3.org/2000/svg';
+        var button = document.createElement('button');
+        button.className = 'ytp-button ytplus-pip-button';
+        button.setAttribute('aria-label', 'Pop out player (⌥⌘P)');
+        button.setAttribute('title', 'Pop out player (⌥⌘P)');
+
+        var model = neighbour.querySelector('svg');
+        var svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', (model && model.getAttribute('width')) || '24');
+        svg.setAttribute('height', (model && model.getAttribute('height')) || '24');
+        svg.setAttribute('fill', 'currentColor');
+        var path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', POP_OUT_ICON);
+        svg.appendChild(path);
+        button.appendChild(svg);
+
+        button.addEventListener('click', function (event) {
+          event.stopPropagation();
+          // Otherwise the button keeps focus, and the next press of the space
+          // bar pops the video out again instead of pausing it.
+          button.blur();
+          togglePictureInPicture();
+        });
+        return button;
+      }
+
+      // YouTube rebuilds the bar now and then, so the sweep puts the button back
+      // whenever it has gone missing.
+      function ensurePopOutButton() {
+        if (!document.pictureInPictureEnabled) { return; }
+        var neighbour = document.querySelector('#movie_player .ytp-size-button') ||
+                        document.querySelector('#movie_player .ytp-fullscreen-button');
+        if (!neighbour || !neighbour.parentNode) { return; }
+        if (!popOutButton) { popOutButton = buildPopOutButton(neighbour); }
+        if (popOutButton.nextSibling === neighbour) { return; }
+        neighbour.parentNode.insertBefore(popOutButton, neighbour);
+      }
+
+      // ---- Keeping a playing video alive while browsing --------------------
+      //
+      // YouTube stops a video, and rewinds it, the moment its watch page is
+      // left — unless its miniplayer has it. So when the page of a playing video
+      // is left, the video is handed to the miniplayer first (YouTube's own `i`
+      // key), and once that has taken over, navigation continues to where it was
+      // going: the `i` key also sends YouTube back to the previous page, which
+      // would otherwise win.
+      var handoverTo = null;
+
+      function miniplayerActive() {
+        var app = document.querySelector('ytd-app');
+        return !!app && app.hasAttribute('miniplayer-is-active');
+      }
+
+      function endpointURL(endpoint) {
+        try { return endpoint.commandMetadata.webCommandMetadata.url || ''; } catch (e) { return ''; }
+      }
+
+      function fireNavigate(endpoint) {
+        var app = document.querySelector('ytd-app');
+        if (!app || typeof app.fire !== 'function') { return false; }
+        app.fire('yt-navigate', { endpoint: endpoint });
+        return true;
+      }
+
+      // The navigation is caught before YouTube acts on it, not at
+      // yt-navigate-start: the `i` key starts a navigation of its own and only
+      // hands over once that has finished, so with a second one already under
+      // way the two collide and the miniplayer never opens.
+      window.addEventListener('yt-navigate', function (event) {
+        if (handoverTo || location.pathname !== '/watch' || miniplayerActive()) { return; }
+        var endpoint = event.detail && event.detail.endpoint;
+        var url = endpointURL(endpoint);
+        // Another video simply loads into the same player.
+        if (!url || url.indexOf('/watch') === 0) { return; }
+        var v = media();
+        if (!v || (v.paused && !document.pictureInPictureElement)) { return; }
+        event.stopImmediatePropagation();
+        handoverTo = endpoint;
+        // YouTube ignores its hotkeys while a text field has focus, which is
+        // the case when the page is left through the search box.
+        if (document.activeElement && document.activeElement.blur) { document.activeElement.blur(); }
+        document.dispatchEvent(new KeyboardEvent('keydown',
+          { key: 'i', code: 'KeyI', keyCode: 73, bubbles: true }));
+        var tries = 0;
+        (function continueWhenReady() {
+          // Should the miniplayer not take it, the navigation still goes ahead.
+          if (!miniplayerActive() && ++tries <= 40) { setTimeout(continueWhenReady, 100); return; }
+          var target = handoverTo;
+          if (location.pathname + location.search !== endpointURL(target)) { fireNavigate(target); }
+          handoverTo = null;
+        })();
+      }, true);
+
       // ---- One throttled observer instead of a polling loop ----------------
       var pending = false;
       function scheduleSweep() {
@@ -836,6 +982,7 @@ enum PageScript {
             applyQuality();
             dismissPromos();
             drawMarks();
+            ensurePopOutButton();
           } catch (e) {
             // One failing step must not take the rest of the sweep with it.
           }
@@ -890,6 +1037,19 @@ enum PageScript {
         seek: function (seconds) {
           var v = media();
           if (v) { v.currentTime = seconds; }
+        },
+        togglePictureInPicture: togglePictureInPicture,
+        popOutForAway: popOutForAway,
+        returnFromAway: returnFromAway,
+        // Navigates the way YouTube's own links do, without reloading the page,
+        // so a playing video carries on in the miniplayer. False when YouTube's
+        // router is not there, and the caller loads the page instead.
+        navigate: function (url, browseId) {
+          return fireNavigate({
+            commandMetadata: { webCommandMetadata: { url: url,
+              webPageType: browseId.indexOf('VL') === 0 ? 'WEB_PAGE_TYPE_PLAYLIST' : 'WEB_PAGE_TYPE_BROWSE' } },
+            browseEndpoint: { browseId: browseId }
+          });
         },
         togglePlay: function () {
           var p = player();

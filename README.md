@@ -93,6 +93,15 @@ paid YouTube Premium entitlement granted server-side, and is not present in the
 player's quality list for accounts without the subscription — no client can
 request it into existence.
 
+**Keep watching while you browse.** Leave a playing video for another page,
+whether by the sidebar, the logo, search or `⌘1`–`⌘4`, and it moves into
+YouTube's own corner miniplayer instead of stopping, while you land where you
+were going. Switch to another app, hide or minimise the window, and the video
+pops out into macOS's floating Picture-in-Picture window. Come back and it
+returns. A button in the player bar, or View › Pop Out Player (`⌥⌘P`), pops it
+out by hand, and then it stays out until you bring it back. SponsorBlock keeps
+skipping throughout, since it is still the same video.
+
 **A native shell.** Real macOS menus, keyboard shortcuts, an always-on-top
 option, and a Shorts-hiding toggle.
 
@@ -124,6 +133,7 @@ The page keeps YouTube's own shortcuts, so `space`, `k`, `j`/`l`, the arrow keys
 | `⌘1`–`⌘4` | Home, Subscriptions, History, Watch Later |
 | `⌘←` / `⌘→` | Back and forward |
 | `⌘R` | Reload |
+| `⌥⌘P` | Pop the player out into a floating window |
 | `⌘O` | Open the YouTube link on the clipboard |
 | `⌘⇧B` | Toggle SponsorBlock |
 
