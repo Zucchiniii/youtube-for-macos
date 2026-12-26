@@ -11,6 +11,7 @@ struct YouTubePlusApp: App {
         WindowGroup {
             YouTubeView(browser: browser)
                 .ignoresSafeArea()
+                .overlay(alignment: .bottomLeading) { UpdateNotice(updates: updates) }
                 .environmentObject(settings)
                 .environmentObject(browser)
                 .background(WindowConfigurator(alwaysOnTop: settings.s.alwaysOnTop, browser: browser))
@@ -18,6 +19,7 @@ struct YouTubePlusApp: App {
                 .navigationTitle(browser.pageTitle)
                 .task {
                     await AdBlocker.prepare()
+                    updates.currentPage = { browser.resumePage }
                     updates.start()
                 }
                 .onChange(of: settings.s) { _, _ in browser.settingsChanged() }
@@ -46,14 +48,8 @@ struct YouTubePlusApp: App {
         }
 
         CommandGroup(after: .appInfo) {
-            Button(updates.available == nil
-                   ? "Check for Updates…"
-                   : "Update to \(updates.available!.version)…") {
-                if let release = updates.available {
-                    updates.present(release, userInitiated: true)
-                } else {
-                    updates.checkAndReport()
-                }
+            Button(updates.ready.map { "Restart to Update to \($0.version)" } ?? "Check for Updates…") {
+                if updates.ready != nil { updates.restartToUpdate() } else { updates.checkAndReport() }
             }
             .disabled(updates.isChecking)
         }
@@ -132,6 +128,10 @@ struct YouTubePlusApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        UpdateChecker.shared.installOnQuit()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)

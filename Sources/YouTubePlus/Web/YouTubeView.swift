@@ -53,7 +53,7 @@ struct YouTubeView: NSViewRepresentable {
 
         context.coordinator.attach(webView)
         browser.attach(webView)
-        webView.load(URLRequest(url: browser.homeURL))
+        webView.load(URLRequest(url: UpdateChecker.takeResumePage() ?? browser.homeURL))
         return webView
     }
 

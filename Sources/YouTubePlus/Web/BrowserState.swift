@@ -147,6 +147,18 @@ final class BrowserState: ObservableObject {
         NSPasteboard.general.setString(link, forType: .string)
     }
 
+    /// Where to come back to after a restart: the same page, and the same spot
+    /// when that page is a video.
+    var resumePage: URL? {
+        guard let url = webView?.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        if parts.path == "/watch", currentTime > 1 {
+            parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "t" }
+                + [URLQueryItem(name: "t", value: "\(Int(currentTime))s")]
+        }
+        return parts.url
+    }
+
     func openCurrentInBrowser() {
         guard let url = webView?.url else { return }
         NSWorkspace.shared.open(url)

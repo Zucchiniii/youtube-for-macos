@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds YouTube Plus and packages it as a drag-to-Applications disk image.
+# Builds YouTube Plus and packages it as a drag-to-Applications disk image, plus
+# the signed archive the built-in updater installs from.
 #   ./Tools/make-dmg.sh
 set -euo pipefail
 
@@ -52,6 +53,20 @@ hdiutil create \
   "$DMG" >/dev/null
 
 rm -rf "$STAGE"
+
+# What the built-in updater installs from: the app as a zip, and a signature made
+# with the private key in the login keychain. A release needs all three files.
+echo "==> Signing the update archive"
+ZIP="build/YouTube-Plus-update.zip"
+KEY_NAME="YouTube Plus update signing key"
+rm -f "$ZIP" "$ZIP.sig"
+ditto -c -k --keepParent "$APP" "$ZIP"
+PUBLIC=$(security find-generic-password -s "$KEY_NAME" -w | swift Tools/sign-update.swift public)
+if ! grep -qF "\"$PUBLIC\"" Sources/YouTubePlus/Services/UpdateInstaller.swift; then
+  echo "The key in the keychain is not the one the app checks updates against." >&2
+  exit 1
+fi
+security find-generic-password -s "$KEY_NAME" -w | swift Tools/sign-update.swift sign "$ZIP" > "$ZIP.sig"
 
 SIZE=$(du -h "$DMG" | cut -f1 | tr -d ' ')
 echo "==> Done: $DMG ($SIZE)"

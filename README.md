@@ -107,11 +107,18 @@ edge and carries the traffic lights and the back and forward buttons, and its
 empty parts drag the window. Real macOS menus, keyboard shortcuts, an
 always-on-top option, and a Shorts-hiding toggle.
 
-**Update checks.** The app asks GitHub Releases whether a newer version exists —
-at launch, every six hours while it runs, when the Mac wakes, and when you switch
-back to it, throttled to at most one request an hour. A new version is announced
-once, not on every check, and can be skipped. Releases need a version-shaped tag
-(`v2.1`, `v.2.1`, `2.1` all work) for the comparison to mean anything.
+**Updates itself.** New versions are downloaded in the background, and a small
+card says when one is ready: restart right away, back on the page you were on,
+or carry on and have it installed when you quit. The app looks at launch, every
+six hours, when the Mac wakes, and when you switch back to it, at most once an
+hour. Every update is signed (Ed25519) and refused if the signature does not
+match the key built into the app. If the app cannot replace itself, because it
+runs from the disk image for example, it offers the download instead.
+
+Releases are made with `./Tools/make-dmg.sh`, which needs the private signing
+key in the login keychain. Attach all three files it leaves in `build/`: the
+`.dmg`, the `.zip` and the `.zip.sig`. The tag has to match the version in
+`Resources/Info.plist`.
 
 ## Signing in
 

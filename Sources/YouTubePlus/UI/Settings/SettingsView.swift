@@ -230,7 +230,7 @@ struct GeneralSettings: View {
 
             Section("Updates") {
                 LabeledContent("Status") {
-                    if updates.isChecking {
+                    if updates.isChecking, !updates.isDownloading {
                         ProgressView().controlSize(.small)
                     } else {
                         Text(updates.status ?? "Not checked yet").foregroundStyle(.secondary)
@@ -239,18 +239,18 @@ struct GeneralSettings: View {
                 HStack {
                     Button("Check now") { updates.checkAndReport() }
                         .disabled(updates.isChecking)
-                    if let release = updates.available {
-                        Button("Open release page") {
-                            updates.present(release, userInitiated: true)
-                        }
+                    if updates.ready != nil {
+                        Button("Restart to update") { updates.restartToUpdate() }
+                    } else if let release = updates.available, !updates.isDownloading {
+                        Button("Download") { updates.present(release) }
                     }
                 }
-                Text("Checked at launch, every six hours while running, when the Mac wakes, and when you switch back to the app — at most once an hour in total.")
+                Text("New versions are downloaded in the background and installed when you quit, or right away if you choose to restart. Checked at launch, every six hours, when the Mac wakes, and when you switch back to the app.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("About") {
-                LabeledContent("YouTube Plus", value: "1.1")
+                LabeledContent("YouTube Plus", value: updates.currentVersion)
                 Text("YouTube in a native macOS window, with SponsorBlock and ad blocking built in. The interface is YouTube's own, so everything works the way you already know.")
                     .font(.caption).foregroundStyle(.secondary)
             }

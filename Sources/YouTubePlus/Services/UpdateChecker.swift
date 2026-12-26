@@ -1,7 +1,8 @@
 import AppKit
 import Foundation
 
-/// Checks GitHub Releases for a newer build.
+/// Checks GitHub Releases for a newer build, fetches it in the background, and
+/// has it installed on request or when the app quits.
 ///
 /// A launch-time check alone is not much use here: this is the kind of app that
 /// gets opened once and left running for weeks, so a version could ship and
@@ -18,10 +19,18 @@ final class UpdateChecker: ObservableObject {
         var notes: String
         var page: URL
         var download: URL?
+        /// The archive the app installs from, and the signature that proves it.
+        var archive: URL?
+        var signature: URL?
     }
 
     @Published private(set) var available: Release?
     @Published private(set) var isChecking = false
+    /// An update that is downloaded, verified and waiting to be swapped in.
+    @Published private(set) var ready: Release?
+    @Published private(set) var isDownloading = false
+    /// Whether the notice about `ready` is showing in the window.
+    @Published var showsNotice = false
     /// Result of the most recent check, for the Settings window.
     @Published private(set) var status: String?
 
@@ -38,13 +47,20 @@ final class UpdateChecker: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "ytplus.update.lastCheck") }
     }
 
-    /// A version the user asked not to be told about again.
-    private var skippedVersion: String? {
-        get { UserDefaults.standard.string(forKey: "ytplus.update.skipped") }
-        set { UserDefaults.standard.set(newValue, forKey: "ytplus.update.skipped") }
+    /// The version last told about when it has to be installed by hand, and the
+    /// one that could not be swapped in, so neither comes up at every launch.
+    private var announcedVersion: String? {
+        get { UserDefaults.standard.string(forKey: "ytplus.update.announced") }
+        set { UserDefaults.standard.set(newValue, forKey: "ytplus.update.announced") }
+    }
+    private var failedVersion: String? {
+        get { UserDefaults.standard.string(forKey: "ytplus.update.failed") }
+        set { UserDefaults.standard.set(newValue, forKey: "ytplus.update.failed") }
     }
 
-    private var announcedVersion: String?
+    private var readyApp: URL?
+    /// Where the user is, so a restart can come back to it.
+    var currentPage: (() -> URL?)?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
 
@@ -55,6 +71,10 @@ final class UpdateChecker: ObservableObject {
     // MARK: - Scheduling
 
     func start() {
+        guard timer == nil else { return }
+        // Anything left from last time was never swapped in, and is fetched
+        // again rather than trusted after lying around.
+        UpdateInstaller.discardDownloads()
         Task { await check(userInitiated: false) }
 
         timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
@@ -112,22 +132,25 @@ final class UpdateChecker: ObservableObject {
                   let page = URL(string: pageString)
             else { throw AppError.parsing("Unexpected response from GitHub") }
 
-            let asset = (json["assets"] as? [[String: Any]] ?? [])
-                .first { ($0["name"] as? String)?.hasSuffix(".dmg") == true }
-                .flatMap { $0["browser_download_url"] as? String }
-                .flatMap(URL.init(string:))
+            let assets = json["assets"] as? [[String: Any]] ?? []
+            func asset(_ suffix: String) -> URL? {
+                assets.first { ($0["name"] as? String)?.hasSuffix(suffix) == true }
+                    .flatMap { $0["browser_download_url"] as? String }
+                    .flatMap(URL.init(string:))
+            }
 
             let release = Release(
                 version: Self.number(from: tag),
                 name: json["name"] as? String ?? tag,
                 notes: (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                 page: page,
-                download: asset)
+                download: asset(".dmg"),
+                archive: asset(".zip"),
+                signature: asset(".zip.sig"))
 
             if Self.isNewer(release.version, than: currentVersion) {
                 available = release
-                status = "Version \(release.version) is available."
-                if !userInitiated { announceIfUnseen(release) }
+                await prepare(release, userInitiated: userInitiated)
             } else {
                 available = nil
                 status = "Up to date (\(currentVersion))."
@@ -137,35 +160,108 @@ final class UpdateChecker: ObservableObject {
         }
     }
 
+    // MARK: - Installing
+
+    /// Fetches the update so it is ready before anyone is told about it. Falls
+    /// back to a download link when the app cannot install it itself.
+    private func prepare(_ release: Release, userInitiated: Bool) async {
+        if ready == release { return }
+        guard let archive = release.archive, let signature = release.signature,
+              UpdateInstaller.canReplaceApp,
+              userInitiated || failedVersion != release.version
+        else {
+            status = "Version \(release.version) is available."
+            if !userInitiated { announceIfUnseen(release) }
+            return
+        }
+
+        status = "Downloading version \(release.version)…"
+        isDownloading = true
+        defer { isDownloading = false }
+        do {
+            // Fetching clears out the previous download.
+            ready = nil
+            readyApp = nil
+            readyApp = try await UpdateInstaller.fetch(
+                archive: archive, signature: signature, version: release.version)
+            ready = release
+            status = "Version \(release.version) is ready and installs when you quit."
+            if !userInitiated { showsNotice = true }
+        } catch {
+            // Quiet unless asked for: the next check tries again by itself.
+            status = error.localizedDescription
+        }
+    }
+
+    /// Installs the update now and comes back to the same page.
+    func restartToUpdate() {
+        guard let release = ready, let app = readyApp else { return }
+        showsNotice = false
+        do {
+            try UpdateInstaller.swapIn(app)
+        } catch {
+            giveUp(on: release)
+            present(release, problem: error.localizedDescription)
+            return
+        }
+        ready = nil
+        readyApp = nil
+        if let page = currentPage?() {
+            UserDefaults.standard.set(["url": page.absoluteString, "date": Date()],
+                                      forKey: "ytplus.update.resume")
+        }
+        UpdateInstaller.relaunchAfterExit()
+        NSApp.terminate(nil)
+    }
+
+    /// Called as the app quits.
+    func installOnQuit() {
+        guard let release = ready, let app = readyApp else { return }
+        do { try UpdateInstaller.swapIn(app) } catch { giveUp(on: release) }
+    }
+
+    /// From here on this version is offered as a download instead.
+    private func giveUp(on release: Release) {
+        failedVersion = release.version
+        ready = nil
+        readyApp = nil
+        status = "Version \(release.version) has to be installed by hand."
+    }
+
+    /// The page to come back to after a restart for an update, once.
+    static func takeResumePage() -> URL? {
+        let key = "ytplus.update.resume"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        guard let saved = UserDefaults.standard.dictionary(forKey: key),
+              let date = saved["date"] as? Date, Date().timeIntervalSince(date) < 120,
+              let url = (saved["url"] as? String).flatMap(URL.init(string:)),
+              url.scheme == "https", url.host == "www.youtube.com"
+        else { return nil }
+        return url
+    }
+
     // MARK: - Announcing
 
     /// Told once per version, not on every check — an update notice that
     /// reappears every six hours is just an interruption.
     private func announceIfUnseen(_ release: Release) {
-        guard release.version != skippedVersion,
-              release.version != announcedVersion else { return }
+        guard release.version != announcedVersion else { return }
         announcedVersion = release.version
-        present(release, userInitiated: false)
+        present(release)
     }
 
-    func present(_ release: Release, userInitiated: Bool) {
+    /// Offers an update: a restart when it is ready, otherwise the download.
+    func present(_ release: Release, problem: String? = nil) {
+        let isReady = ready == release
         let alert = NSAlert()
-        alert.messageText = "YouTube Plus \(release.version) is available"
-        alert.informativeText = release.notes.isEmpty
-            ? "You have \(currentVersion)."
-            : "You have \(currentVersion).\n\n\(release.notes.prefix(600))"
-        alert.addButton(withTitle: "Open Release Page")
+        alert.messageText = "YouTube Plus \(release.version) is \(isReady ? "ready" : "available")"
+        let notes = release.notes.replacingOccurrences(of: "**", with: "").prefix(600)
+        alert.informativeText = [problem, "You have \(currentVersion).", notes.isEmpty ? nil : String(notes)]
+            .compactMap { $0 }.joined(separator: "\n\n")
+        alert.addButton(withTitle: isReady ? "Restart Now" : "Download")
         alert.addButton(withTitle: "Later")
-        if !userInitiated { alert.addButton(withTitle: "Skip This Version") }
-
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            NSWorkspace.shared.open(release.download ?? release.page)
-        case .alertThirdButtonReturn:
-            skippedVersion = release.version
-        default:
-            break
-        }
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if isReady { restartToUpdate() } else { NSWorkspace.shared.open(release.download ?? release.page) }
     }
 
     /// Shows the outcome of a check the user asked for, including "nothing new".
@@ -173,10 +269,11 @@ final class UpdateChecker: ObservableObject {
         Task {
             await check(userInitiated: true)
             if let release = available {
-                present(release, userInitiated: true)
+                present(release, problem: ready == release ? nil : status)
             } else {
                 let alert = NSAlert()
-                alert.messageText = "You're up to date"
+                let failed = status?.hasPrefix("Could not") == true
+                alert.messageText = failed ? "Could not check for updates" : "You're up to date"
                 alert.informativeText = status ?? "YouTube Plus \(currentVersion) is the latest version."
                 alert.addButton(withTitle: "OK")
                 alert.runModal()
