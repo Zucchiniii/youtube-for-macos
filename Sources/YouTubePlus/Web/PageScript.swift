@@ -967,6 +967,127 @@ enum PageScript {
         })();
       }, true);
 
+      // ---- YouTube's top row as the window's title bar ---------------------
+      //
+      // The window has no title bar of its own. The traffic lights sit on
+      // YouTube's top row, which makes room for them, and back and forward join
+      // the row beside the logo.
+      var chrome = { lights: 0, back: false, forward: false };
+      var chromeStyle = document.createElement('style');
+      var historyButtons = null;
+
+      function refreshChromeStyle() {
+        var rules = [
+          '.ytplus-history{display:flex;align-items:center;margin-left:12px;flex:none;}',
+          '.ytplus-history button{width:36px;height:36px;padding:6px;border:0;border-radius:50%;',
+          'background:transparent;color:var(--yt-sys-color-baseline--text-primary,var(--yt-spec-text-primary,#808080));cursor:pointer;',
+          'transition:opacity .15s,background-color .15s;}',
+          '.ytplus-history button:hover{background:rgba(127,127,127,.2);}',
+          '.ytplus-history button:active{background:rgba(127,127,127,.35);}',
+          '.ytplus-history button:disabled{opacity:.3;background:transparent;cursor:default;}',
+          '.ytplus-history svg{display:block;width:24px;height:24px;pointer-events:none;}'
+        ];
+        if (chrome.lights) {
+          // The menu that slides in over the page has its own copy of the row.
+          rules.push('ytd-masthead #container.ytd-masthead, tp-yt-app-drawer #header.ytd-app');
+          rules.push('{padding-left:' + (chrome.lights + 10) + 'px!important;}');
+          // That copy is only as wide as the menu, so the country code beside
+          // the logo has to give way for the logo to stay where it was.
+          rules.push('tp-yt-app-drawer #header #guide-button{flex:none;}');
+          rules.push('tp-yt-app-drawer #header #country-code{display:none!important;}');
+        }
+        chromeStyle.textContent = rules.join(' ');
+        if (!chromeStyle.parentNode) {
+          (document.head || document.documentElement).appendChild(chromeStyle);
+        }
+      }
+
+      function buildHistoryButton(label, d, message) {
+        var ns = 'http://www.w3.org/2000/svg';
+        var button = document.createElement('button');
+        button.setAttribute('aria-label', label);
+        button.setAttribute('title', label);
+        var svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        var path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', 'currentColor');
+        path.setAttribute('stroke-width', '2');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(path);
+        button.appendChild(svg);
+        button.addEventListener('click', function () {
+          button.blur();
+          post({ type: message });
+        });
+        return button;
+      }
+
+      function ensureHistoryButtons() {
+        var logo = document.querySelector('ytd-masthead #start ytd-topbar-logo-renderer');
+        if (!logo || !logo.parentNode) { return; }
+        if (!historyButtons) {
+          historyButtons = document.createElement('div');
+          historyButtons.className = 'ytplus-history';
+          historyButtons.appendChild(buildHistoryButton('Back (⌘←)', 'M15 5l-7 7 7 7', 'back'));
+          historyButtons.appendChild(buildHistoryButton('Forward (⌘→)', 'M9 5l7 7-7 7', 'forward'));
+          refreshHistoryButtons();
+        }
+        if (historyButtons.previousSibling !== logo) {
+          logo.parentNode.insertBefore(historyButtons, logo.nextSibling);
+        }
+      }
+
+      function refreshHistoryButtons() {
+        if (!historyButtons) { return; }
+        historyButtons.children[0].disabled = !chrome.back;
+        historyButtons.children[1].disabled = !chrome.forward;
+      }
+
+      // Whether a press landed on an empty part of the top row, or, on pages
+      // without one such as the sign-in screens, of the strip a title bar
+      // would have covered.
+      function onEmptyTitleBar(event) {
+        if (event.button !== 0) { return false; }
+        var path = event.composedPath(), inRow = false;
+        for (var i = 0; i < path.length; i++) {
+          var el = path[i];
+          if (!el || el.nodeType !== 1) { continue; }
+          var tag = el.tagName.toLowerCase();
+          if (/^(a|button|input|textarea|select|label|video|yt-searchbox|ytd-searchbox)$/.test(tag) ||
+              el.isContentEditable || /^(button|link|combobox|textbox|menu|listbox)$/.test(el.getAttribute('role') || '')) {
+            return false;
+          }
+          if (tag === 'ytd-masthead' || (el.id === 'header' && el.closest('tp-yt-app-drawer'))) {
+            inRow = true;
+            break;
+          }
+        }
+        return inRow || (!document.querySelector('ytd-masthead') && event.clientY < 40);
+      }
+
+      // The window only starts moving once the pointer does, so a plain click
+      // there still reaches the page and closes an open menu.
+      var pressedAt = null;
+      window.addEventListener('mousedown', function (event) {
+        pressedAt = onEmptyTitleBar(event) ? { x: event.screenX, y: event.screenY } : null;
+        if (!pressedAt) { return; }
+        // Keeps the drag from selecting text along the way. It also keeps focus
+        // where it was, so a text field is left by hand.
+        event.preventDefault();
+        if (isEditable(document.activeElement)) { document.activeElement.blur(); }
+      }, true);
+      window.addEventListener('mousemove', function (event) {
+        if (!pressedAt) { return; }
+        if (!(event.buttons & 1)) { pressedAt = null; return; }
+        if (Math.abs(event.screenX - pressedAt.x) + Math.abs(event.screenY - pressedAt.y) < 3) { return; }
+        pressedAt = null;
+        post({ type: 'drag' });
+      }, true);
+      window.addEventListener('mouseup', function () { pressedAt = null; }, true);
+
       // ---- One throttled observer instead of a polling loop ----------------
       var pending = false;
       function scheduleSweep() {
@@ -983,6 +1104,7 @@ enum PageScript {
             dismissPromos();
             drawMarks();
             ensurePopOutButton();
+            ensureHistoryButtons();
           } catch (e) {
             // One failing step must not take the rest of the sweep with it.
           }
@@ -1034,6 +1156,11 @@ enum PageScript {
           drawMarks();
           renderPanel();
         },
+        setChrome: function (next) {
+          chrome = next;
+          refreshChromeStyle();
+          refreshHistoryButtons();
+        },
         seek: function (seconds) {
           var v = media();
           if (v) { v.currentTime = seconds; }
@@ -1061,8 +1188,11 @@ enum PageScript {
       };
 
       refreshHideStyle();
+      refreshChromeStyle();
       stripInitialGlobals();
       scheduleSweep();
+      // Asks the app for the state of the window, before the page first draws.
+      post({ type: 'ready' });
     })();
     """
 }

@@ -193,6 +193,18 @@ struct YouTubeView: NSViewRepresentable {
             case "focus":
                 browser.isEditingText = body["editing"] as? Bool ?? false
 
+            case "ready":
+                browser.pushChrome()
+
+            case "back":
+                browser.goBack()
+
+            case "forward":
+                browser.goForward()
+
+            case "drag":
+                browser.dragWindow()
+
             case "pip":
                 browser.isPictureInPicture = body["active"] as? Bool ?? false
 

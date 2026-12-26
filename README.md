@@ -102,8 +102,10 @@ returns. A button in the player bar, or View › Pop Out Player (`⌥⌘P`), pop
 out by hand, and then it stays out until you bring it back. SponsorBlock keeps
 skipping throughout, since it is still the same video.
 
-**A native shell.** Real macOS menus, keyboard shortcuts, an always-on-top
-option, and a Shorts-hiding toggle.
+**A native shell.** No title bar: YouTube's own top row runs up to the window's
+edge and carries the traffic lights and the back and forward buttons, and its
+empty parts drag the window. Real macOS menus, keyboard shortcuts, an
+always-on-top option, and a Shorts-hiding toggle.
 
 **Update checks.** The app asks GitHub Releases whether a newer version exists —
 at launch, every six hours while it runs, when the Mac wakes, and when you switch

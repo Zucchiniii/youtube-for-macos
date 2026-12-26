@@ -14,8 +14,8 @@ final class BrowserState: ObservableObject {
     var isShowingAd = false
     var currentTime: TimeInterval = 0
 
-    @Published var canGoBack = false
-    @Published var canGoForward = false
+    @Published var canGoBack = false { didSet { if canGoBack != oldValue { pushChrome() } } }
+    @Published var canGoForward = false { didSet { if canGoForward != oldValue { pushChrome() } } }
     @Published var isPlayerFullscreen = false
     /// Whether the video is in the floating Picture-in-Picture window.
     @Published var isPictureInPicture = false
@@ -28,6 +28,9 @@ final class BrowserState: ObservableObject {
     private var fullscreenObservers: [NSObjectProtocol] = []
     private var focusObservers: [NSObjectProtocol] = []
     private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+    private var lastMouseDown: (event: NSEvent, at: NSPoint)?
+    private var chromeObservers: [NSObjectProtocol] = []
 
     init() {
         observeWindowFullscreen()
@@ -183,6 +186,73 @@ final class BrowserState: ObservableObject {
                 Task { @MainActor in self?.isPlayerFullscreen = false }
             },
         ]
+    }
+
+    // MARK: - Window without a title bar
+
+    /// YouTube's top row stands in for the title bar. An empty toolbar is what
+    /// makes macOS centre the traffic lights in a row of about that height
+    /// instead of pinning them to the top edge. A toolbar would stay on screen
+    /// as an empty bar in full screen, so it is taken away there.
+    func adopt(_ window: NSWindow) {
+        guard chromeObservers.isEmpty else { return }
+        window.titlebarSeparatorStyle = .none
+        showToolbar(in: window)
+
+        let center = NotificationCenter.default
+        chromeObservers = [
+            center.addObserver(forName: NSWindow.willEnterFullScreenNotification,
+                               object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    window?.toolbar = nil
+                    self?.pushChrome(fullScreen: true)
+                }
+            },
+            center.addObserver(forName: NSWindow.didExitFullScreenNotification,
+                               object: window, queue: .main) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let window else { return }
+                    self?.showToolbar(in: window)
+                }
+            },
+        ]
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.lastMouseDown = (event, NSEvent.mouseLocation) }
+            return event
+        }
+    }
+
+    private func showToolbar(in window: NSWindow) {
+        window.toolbar = NSToolbar(identifier: "ytplus")
+        window.toolbarStyle = .unified
+        // The lights move once the toolbar has been laid out.
+        DispatchQueue.main.async { [weak self] in self?.pushChrome() }
+    }
+
+    /// Tells the page how much room the traffic lights need, and which of the
+    /// back and forward buttons lead anywhere.
+    func pushChrome(fullScreen: Bool = false) {
+        guard let window = webView?.window else { return }
+        var lights = 0
+        if !fullScreen, !window.styleMask.contains(.fullScreen),
+           let zoom = window.standardWindowButton(.zoomButton) {
+            lights = Int(zoom.convert(zoom.bounds, to: nil).maxX.rounded(.up))
+        }
+        evaluate("window.__ytplus && __ytplus.setChrome({ lights: \(lights), back: \(canGoBack), forward: \(canGoForward) })")
+    }
+
+    /// Dragging an empty part of YouTube's top row moves the window. The page
+    /// decides what counts as empty; the drag starts from the original press.
+    func dragWindow() {
+        guard let press = lastMouseDown, let window = webView?.window,
+              press.event.window === window, !window.styleMask.contains(.fullScreen),
+              NSEvent.pressedMouseButtons & 1 == 1 else { return }
+        // The pointer has already moved a little by the time the page says so,
+        // so the window catches up first and stays under the pointer.
+        let now = NSEvent.mouseLocation
+        window.setFrameOrigin(NSPoint(x: window.frame.origin.x + now.x - press.at.x,
+                                      y: window.frame.origin.y + now.y - press.at.y))
+        window.performDrag(with: press.event)
     }
 
     // MARK: - Leaving the app

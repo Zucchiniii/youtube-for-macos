@@ -10,28 +10,10 @@ struct YouTubePlusApp: App {
     var body: some Scene {
         WindowGroup {
             YouTubeView(browser: browser)
-                .toolbar {
-                    ToolbarItemGroup(placement: .navigation) {
-                        Button {
-                            browser.goBack()
-                        } label: {
-                            Label("Back", systemImage: "chevron.backward")
-                        }
-                        .disabled(!browser.canGoBack)
-                        .help("Back (⌘←)")
-
-                        Button {
-                            browser.goForward()
-                        } label: {
-                            Label("Forward", systemImage: "chevron.forward")
-                        }
-                        .disabled(!browser.canGoForward)
-                        .help("Forward (⌘→)")
-                    }
-                }
+                .ignoresSafeArea()
                 .environmentObject(settings)
                 .environmentObject(browser)
-                .background(WindowConfigurator(alwaysOnTop: settings.s.alwaysOnTop))
+                .background(WindowConfigurator(alwaysOnTop: settings.s.alwaysOnTop, browser: browser))
                 .frame(minWidth: 900, minHeight: 560)
                 .navigationTitle(browser.pageTitle)
                 .task {
@@ -40,6 +22,9 @@ struct YouTubePlusApp: App {
                 }
                 .onChange(of: settings.s) { _, _ in browser.settingsChanged() }
         }
+        // No title bar: YouTube's own top row runs up to the window's edge and
+        // carries the traffic lights and the back and forward buttons.
+        .windowStyle(.hiddenTitleBar)
         .commands { commands }
 
         Settings {
@@ -159,10 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Reaches the hosting NSWindow so window-level settings can be applied.
 struct WindowConfigurator: NSViewRepresentable {
     let alwaysOnTop: Bool
+    let browser: BrowserState
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { apply(to: view.window) }
+        DispatchQueue.main.async {
+            apply(to: view.window)
+            if let window = view.window { browser.adopt(window) }
+        }
         return view
     }
 
