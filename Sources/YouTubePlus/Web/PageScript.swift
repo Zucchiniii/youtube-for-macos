@@ -750,27 +750,31 @@ enum PageScript {
         return removed;
       }
 
+      // A popup has to be closed, not deleted. Its dialog holds a layer over the
+      // whole page that takes every click, and only closing it takes that layer
+      // down: deleting the message leaves an empty dialog open and the page
+      // frozen behind it. YouTube keeps closed dialogs around for reuse, so
+      // those are left in place.
+      function closePopup(node) {
+        var dialog = node.closest('tp-yt-paper-dialog');
+        if (!dialog) { pressDismiss(node); node.remove(); return; }
+        if (dialog.opened === false) { return; }
+        pressDismiss(dialog);
+        if (typeof dialog.close === 'function') { dialog.close(); return; }
+        dialog.remove();
+        var backdrops = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
+        for (var i = 0; i < backdrops.length; i++) { backdrops[i].remove(); }
+      }
+
       function dismissPromos() {
         var known = document.querySelectorAll(promoRenderers);
-        for (var i = 0; i < known.length; i++) {
-          pressDismiss(known[i]);
-          known[i].remove();
-        }
+        for (var i = 0; i < known.length; i++) { closePopup(known[i]); }
 
         // Modal dialogs are only touched when they are actually a Premium
         // pitch, so playlist, sign-in and settings dialogs are left alone.
         var dialogs = document.querySelectorAll('tp-yt-paper-dialog, yt-confirm-dialog-renderer');
-        var removed = false;
         for (var j = 0; j < dialogs.length; j++) {
-          if (!looksLikePremium(dialogs[j])) { continue; }
-          pressDismiss(dialogs[j]);
-          dialogs[j].remove();
-          removed = true;
-        }
-        if (removed) {
-          var backdrops = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
-          for (var k = 0; k < backdrops.length; k++) { backdrops[k].remove(); }
-          document.body.style.overflow = '';
+          if (looksLikePremium(dialogs[j])) { closePopup(dialogs[j]); }
         }
 
         if (!options.blockAds) { return; }
